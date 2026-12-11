@@ -108,6 +108,9 @@ public class PseudoTerminalHelpers {
         defaultAction.sa_flags = 0
         var emptyMask = sigset_t()
         sigemptyset(&emptyMask)
+        // Every descriptor the child may have inherited lies below this. Read
+        // before fork, so the child does nothing but close.
+        let descriptorLimit = getdtablesize()
         var master: Int32 = 0
 
         let pid = forkpty(&master, nil, nil, &desiredWindowSize)
@@ -133,6 +136,16 @@ public class PseudoTerminalHelpers {
             }
             if let cCurrentDirectory {
                 _ = chdir(cCurrentDirectory)
+            }
+            // The program gets the terminal on its standard three and nothing
+            // else. A descriptor of the host's that is not close-on-exec, as a
+            // framework opens one or a FileHandle duplicates one, or one another
+            // thread opened while this forked, would otherwise reach it and stay
+            // open for as long as it runs.
+            var descriptor: Int32 = STDERR_FILENO + 1
+            while descriptor < descriptorLimit {
+                _ = close(descriptor)
+                descriptor += 1
             }
             
             _ = execve(cExecutable, cArgs.base, cEnv.base)
