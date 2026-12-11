@@ -664,14 +664,14 @@ open class Terminal {
     /// Whether DEC reverse-screen mode (DECSCNM) is active.
     private(set) var reverseColors: Bool = false
 
-    private struct KeyboardModeState: Sendable {
+    struct KeyboardModeState: Sendable {
         var flags: KittyKeyboardFlags = []
         var stack: [KittyKeyboardFlags] = []
     }
 
-    private static let keyboardModeStackLimit = 16
-    private var keyboardModeNormal = KeyboardModeState()
-    private var keyboardModeAlt = KeyboardModeState()
+    static let keyboardModeStackLimit = 16
+    var keyboardModeNormal = KeyboardModeState()
+    var keyboardModeAlt = KeyboardModeState()
 
     public var keyboardEnhancementFlags: KittyKeyboardFlags {
         let mode = isCurrentBufferAlternate ? keyboardModeAlt : keyboardModeNormal
@@ -779,8 +779,8 @@ open class Terminal {
     /// palette is installed so a light terminal never reports the wrong preference.
     public private(set) var colorScheme: TerminalColorScheme = .dark
     
-    private var charset: [UInt8:String]? = nil
-    private var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
+    var charset: [UInt8:String]? = nil
+    var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
     var gcharset: Int = 0
     /// Private mode 45. Since xterm 383, backspace and CUB wrap back only
     /// across rows that wrapped.
