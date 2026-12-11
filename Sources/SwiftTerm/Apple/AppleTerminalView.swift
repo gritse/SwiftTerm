@@ -2101,6 +2101,19 @@ extension TerminalView {
         renderOwner.notifyColorScheme()
     }
 
+    /// The light/dark preference the terminal answers `CSI ? 996 n` with, as last recorded
+    /// with ``updateColorScheme(_:notify:)``.
+    public nonisolated var colorScheme: TerminalColorScheme {
+        renderOwner.colorScheme() ?? .dark
+    }
+
+    /// Sets the color the host draws the cursor in while no program set one, which the
+    /// terminal answers `OSC 12 ; ?` with. `nil` answers with the foreground color. It does
+    /// not change how the cursor is drawn: that is ``caretColor``.
+    public nonisolated func setDefaultCursorColor(_ color: Color?) {
+        renderOwner.setDefaultCursorColor(color)
+    }
+
     /// Returns the closest primary semantic-prompt row above the viewport.
     public nonisolated func previousSemanticPromptRow() -> Int? {
         renderOwner.semanticPromptRow(searchingUpward: true)

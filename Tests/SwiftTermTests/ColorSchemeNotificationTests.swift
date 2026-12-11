@@ -169,6 +169,27 @@ struct ColorSchemeViewAPITests {
         #expect(response(from: delegate) == "\u{1b}[?997;2n")
     }
 
+    @Test func viewReportsItsColorScheme() {
+        let view = TerminalView(
+            frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+
+        #expect(view.colorScheme == .dark)
+        view.updateColorScheme(.light, notify: false)
+        #expect(view.colorScheme == .light)
+    }
+
+    @Test func viewAnswersCursorColorQueryWithTheHostsCursorColor() async {
+        let view = TerminalView(
+            frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let delegate = RecordingDelegate()
+        view.terminalDelegate = delegate
+
+        view.setDefaultCursorColor(Color(red: 0xffff, green: 0, blue: 0))
+        view.feed(text: "\u{1b}]12;?\u{07}")
+        await waitForPayload(count: 1, from: delegate)
+        #expect(response(from: delegate) == "\u{1b}]12;rgb:ffff/0000/0000\u{1b}\\")
+    }
+
     private func waitForPayload(count: Int, from delegate: RecordingDelegate) async {
         let deadline = ContinuousClock.now + .seconds(1)
         while delegate.sentData.count < count, ContinuousClock.now < deadline {

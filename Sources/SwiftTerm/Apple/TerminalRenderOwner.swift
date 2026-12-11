@@ -413,6 +413,20 @@ final class TerminalRenderOwner: Sendable {
         }
     }
 
+    func colorScheme() -> TerminalColorScheme? {
+        guard let terminal = currentSession()?.terminal else { return nil }
+        return terminal.terminalLock.withLock {
+            terminal.colorScheme
+        }
+    }
+
+    func setDefaultCursorColor(_ color: Color?) {
+        guard let terminal = currentSession()?.terminal else { return }
+        terminal.terminalLock.withLock {
+            terminal.defaultCursorColor = color
+        }
+    }
+
     func setTerminalVisibility(_ visibility: TerminalVisibility) {
         publishedVisibility.withLock { $0 = visibility }
         guard let terminal = currentSession()?.terminal else { return }
