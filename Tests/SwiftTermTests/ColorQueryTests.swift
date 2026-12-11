@@ -76,4 +76,32 @@ final class ColorQueryTests {
         #expect(delegate.cursorColors.last! == nil)
         #expect(terminal.cursorColor == nil)
     }
+
+    @Test func testOsc12QueryAnswersTheHostsCursorColorUntilAProgramSetsOne() {
+        let delegate = TestDelegate()
+        let terminal = Terminal(
+            delegate: delegate,
+            options: TerminalOptions(cols: 80, rows: 24, scrollback: 0)
+        )
+
+        terminal.foregroundColor = Color(red: 0x1111, green: 0x2222, blue: 0x3333)
+        terminal.feed(text: "\u{1b}]12;?\u{07}")
+
+        terminal.defaultCursorColor = Color(red: 0xffff, green: 0, blue: 0)
+        terminal.feed(text: "\u{1b}]12;?\u{07}")
+
+        terminal.feed(text: "\u{1b}]12;#00ff00\u{07}")
+        terminal.feed(text: "\u{1b}]12;?\u{07}")
+
+        terminal.feed(text: "\u{1b}]112\u{07}")
+        terminal.feed(text: "\u{1b}c")
+        terminal.feed(text: "\u{1b}]12;?\u{07}")
+
+        #expect(delegate.sent == [
+            bytes("\u{1b}]12;rgb:1111/2222/3333\u{1b}\\"),
+            bytes("\u{1b}]12;rgb:ffff/0000/0000\u{1b}\\"),
+            bytes("\u{1b}]12;rgb:0000/ffff/0000\u{1b}\\"),
+            bytes("\u{1b}]12;rgb:ffff/0000/0000\u{1b}\\"),
+        ])
+    }
 }

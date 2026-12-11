@@ -1065,6 +1065,11 @@ open class Terminal {
         }
     }
     
+    /// The color the host draws the cursor in while no program set one, which answers
+    /// `OSC 12 ; ?` then. `nil` answers with the foreground color. A program's `OSC 12`
+    /// takes its place, and `OSC 112` gives it back; resetting the terminal keeps it.
+    public var defaultCursorColor: Color? = nil
+
     // This tracks the requested cursor color or nil to use a view-default
     public var cursorColor: Color? = nil {
         didSet {
@@ -4479,7 +4484,7 @@ open class Terminal {
                 case 1:
                     reportColor (oscCode: 11, color: queryBackground)
                 case 2:
-                    reportColor (oscCode: 12, color: cursorColor ?? queryForeground)
+                    reportColor (oscCode: 12, color: cursorColor ?? defaultCursorColor ?? queryForeground)
                 default:
                     break
                 }
