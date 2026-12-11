@@ -45,10 +45,34 @@ import Testing
     }
 
     @Test func descriptorThatIsNotCloseOnExecDoesNotReachTheProgram() throws {
-        let inherited = open("/dev/null", O_RDONLY)
+        let opened = open("/dev/null", O_RDONLY)
 
-        try #require(inherited > STDERR_FILENO)
+        try #require(opened > STDERR_FILENO)
 
+        try expectNotInherited(opened)
+    }
+
+    /// The child closes up to the highest descriptor open here, so one far above
+    /// the others is closed too.
+    @Test func highDescriptorDoesNotReachTheProgram() throws {
+        let source = open("/dev/null", O_RDONLY | O_CLOEXEC)
+
+        try #require(source > STDERR_FILENO)
+
+        defer {
+            close(source)
+        }
+
+        let high = fcntl(source, F_DUPFD, min(getdtablesize() - 1, 900))
+
+        try #require(high > source)
+
+        try expectNotInherited(high)
+    }
+
+    /// Starts a program that says whether it has the descriptor, which is closed
+    /// afterwards.
+    private func expectNotInherited(_ inherited: Int32) throws {
         defer {
             close(inherited)
         }
