@@ -190,6 +190,35 @@ struct ColorSchemeViewAPITests {
         #expect(response(from: delegate) == "\u{1b}]12;rgb:ffff/0000/0000\u{1b}\\")
     }
 
+    @Test func viewDrawsTheHostsCursorColorUnlessAProgramSetOne() {
+        let view = TerminalView(
+            frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let red = Color(red: 0xffff, green: 0, blue: 0)
+        let blue = Color(red: 0, green: 0, blue: 0xffff)
+
+        view.setDefaultCursorColor(red)
+        view.applyPendingViewUpdates()
+        #expect(view.caretColor == TTColor.make(color: red))
+        #expect(!view.cursorColorIsDefault)
+
+        // A program's color wins, also over a host's color set after it.
+        view.feed(text: "\u{1b}]12;#0000ff\u{07}")
+        view.applyPendingViewUpdates()
+        view.setDefaultCursorColor(red)
+        view.applyPendingViewUpdates()
+        #expect(view.caretColor == TTColor.make(color: blue))
+
+        // Given back, the cursor is the host's again.
+        view.feed(text: "\u{1b}]112\u{07}")
+        view.applyPendingViewUpdates()
+        #expect(view.caretColor == TTColor.make(color: red))
+
+        // Without a host's color it is drawn in the foreground color.
+        view.setDefaultCursorColor(nil)
+        view.applyPendingViewUpdates()
+        #expect(view.cursorColorIsDefault)
+    }
+
     private func waitForPayload(count: Int, from delegate: RecordingDelegate) async {
         let deadline = ContinuousClock.now + .seconds(1)
         while delegate.sentData.count < count, ContinuousClock.now < deadline {

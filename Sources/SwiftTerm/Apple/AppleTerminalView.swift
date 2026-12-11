@@ -2107,11 +2107,13 @@ extension TerminalView {
         renderOwner.colorScheme() ?? .dark
     }
 
-    /// Sets the color the host draws the cursor in while no program set one, which the
-    /// terminal answers `OSC 12 ; ?` with. `nil` answers with the foreground color. It does
-    /// not change how the cursor is drawn: that is ``caretColor``.
+    /// Sets the color the cursor is drawn in while no program set one, which the terminal
+    /// answers `OSC 12 ; ?` with too. `nil` is the foreground color. A program's color
+    /// (OSC 12) stays drawn and answered until the program gives it back (OSC 112).
     public nonisolated func setDefaultCursorColor(_ color: Color?) {
-        renderOwner.setDefaultCursorColor(color)
+        if renderOwner.setDefaultCursorColor(color) {
+            drawCursorColor(color)
+        }
     }
 
     /// Returns the closest primary semantic-prompt row above the viewport.
@@ -2905,6 +2907,12 @@ extension TerminalView {
         // Programs such as vim send OSC 112 many times a second. Record only
         // the latest color: the frame driver applies it once, at its next
         // tick (applyPendingViewUpdates), and draws after it.
+        // A program that gives its color back (OSC 112) gets the host's.
+        drawCursorColor(color ?? source.defaultCursorColor)
+    }
+
+    /// Has the frame driver draw the cursor in this color, or the view's default one.
+    nonisolated func drawCursorColor(_ color: Color?) {
         let pending: PendingCursorColor = color.map { .color($0) } ?? .reset
         crossThreadState.withLock { $0.pendingCursorColor = pending }
         frameSignal.requestViewUpdate()

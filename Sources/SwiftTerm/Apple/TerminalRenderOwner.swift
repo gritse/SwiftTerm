@@ -420,10 +420,12 @@ final class TerminalRenderOwner: Sendable {
         }
     }
 
-    func setDefaultCursorColor(_ color: Color?) {
-        guard let terminal = currentSession()?.terminal else { return }
-        terminal.terminalLock.withLock {
+    /// - Returns: Whether the cursor is drawn in it: no program set a color of its own.
+    func setDefaultCursorColor(_ color: Color?) -> Bool {
+        guard let terminal = currentSession()?.terminal else { return false }
+        return terminal.terminalLock.withLock {
             terminal.defaultCursorColor = color
+            return terminal.cursorColor == nil
         }
     }
 
