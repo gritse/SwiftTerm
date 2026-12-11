@@ -1301,7 +1301,7 @@ final class EscapeSequenceParser {
     {
         parseDepth += 1
         defer { parseDepth -= 1 }
-        let resetSerialAtStart = resetSerial
+        var resetSerialAtStart = resetSerial
 #if canImport(os) && !SWIFTTERM_EMBEDDED
         let signpostID = OSSignpostID(log: EscapeSequenceParser.profileLog)
         if EscapeSequenceParser.profileEnabled {
@@ -1429,6 +1429,7 @@ final class EscapeSequenceParser {
                     terminal.handlePrintBorrowed(data.extracting(print..<i), activeBuffer: &activeBuffer)
                     print = -1
                 }
+                terminal.finishIncompleteCharacter()
                 if code >= 10 && code <= 12 {
                     // LF, VT, and FF are all a basic line feed.
                     terminal.cmdLineFeedBasic(activeBuffer: &activeBuffer)
@@ -1524,7 +1525,18 @@ final class EscapeSequenceParser {
                     transition = (transition & 0xf0) | nextState.rawValue
                     consumed = complete ? 1 : 0
                 } else {
+                    let serial = resetSerial
                     dispatchEsc(collect: collect, code: code, terminal)
+                    if resetSerial != serial {
+                        // RIS (ESC c) reset the parser from inside this loop.
+                        // The loop's own state is already clean at this
+                        // point, and the rest of the data continues from it:
+                        // keep it at the end as after any other sequence, so
+                        // that what follows does not depend on whether it came
+                        // in the same read.
+                        dcsHandler = nil
+                        resetSerialAtStart = resetSerial
+                    }
                 }
             case .collect:
                 collect.append (code)
@@ -1542,7 +1554,7 @@ final class EscapeSequenceParser {
                 if !collect.isEmpty { collect.removeAll (keepingCapacity: true) }
                 parameterLimitExceeded = false
                 dcs = -1
-                terminal.printStateReset()
+                terminal.finishIncompleteCharacter()
                 // An ESC that starts a whole CSI sequence, as most SGR, cursor
                 // and erase commands are, gets the rest of the table's actions
                 // in one pass: the clear for the [ is the one just done, then

@@ -1029,7 +1029,7 @@ open class Terminal {
             settingFgColor = false
 
             if options.ansi256PaletteStrategy != .xterm {
-                rebuildAnsiPalette(notifyDelegate: true)
+                rebuildAnsiPalette(notifyDelegate: true, keepingChangedColors: true)
             }
         }
     }
@@ -1044,7 +1044,7 @@ open class Terminal {
             settingBgColor = false
 
             if options.ansi256PaletteStrategy != .xterm {
-                rebuildAnsiPalette(notifyDelegate: true)
+                rebuildAnsiPalette(notifyDelegate: true, keepingChangedColors: true)
             }
         }
     }
@@ -1320,12 +1320,27 @@ open class Terminal {
         rebuildAnsiPalette(notifyDelegate: false)
     }
 
-    private func rebuildAnsiPalette(notifyDelegate: Bool) {
+    /// Makes the palette again from the installed colors. With
+    /// `keepingChangedColors`, a color that a program set (OSC 4), and that
+    /// therefore differs from its default, stays: a new foreground or
+    /// background only moves the colors that still follow from them, as
+    /// xterm keeps OSC 4 colors until OSC 104.
+    private func rebuildAnsiPalette(notifyDelegate: Bool, keepingChangedColors: Bool = false) {
+        let previousDefaults = defaultAnsiColors
         defaultAnsiColors = Color.setupDefaultAnsiColors(initialColors: installedColors,
                                                          strategy: options.ansi256PaletteStrategy,
                                                          backgroundColor: backgroundColor,
                                                          foregroundColor: foregroundColor)
-        ansiColors = defaultAnsiColors
+        if keepingChangedColors && previousDefaults.count == ansiColors.count {
+            var colors = defaultAnsiColors
+            for index in colors.indices where index < ansiColors.count
+                && ansiColors[index] != previousDefaults[index] {
+                colors[index] = ansiColors[index]
+            }
+            ansiColors = colors
+        } else {
+            ansiColors = defaultAnsiColors
+        }
         if notifyDelegate {
             tdel?.colorChanged(source: self, idx: nil)
         }
@@ -2013,6 +2028,39 @@ open class Terminal {
             readingBuffer.reset ()
         }
     }
+
+    /// Ends a UTF-8 character that the last print run left incomplete. The
+    /// parser calls this for a control or an escape, which cannot continue
+    /// the character: as in xterm, the bytes read of it show as U+FFFD, and
+    /// the result does not depend on whether the control came in the same
+    /// read.
+    @inline(__always)
+    final func finishIncompleteCharacter ()
+    {
+        if !readingBuffer.putbackBuffer.isEmpty {
+            replaceIncompleteCharacter ()
+        }
+    }
+
+    @inline(never)
+    private func replaceIncompleteCharacter ()
+    {
+        readingBuffer.reset ()
+        let buffer = self.buffer
+        updateRange(borrowing: buffer, buffer.y)
+        insertReplacementCharacter(buffer: buffer)
+        updateRange(borrowing: buffer, buffer.y)
+    }
+
+    /// Inserts U+FFFD for malformed UTF-8 input, as a cell of its own.
+    private func insertReplacementCharacter (buffer: borrowing Buffer)
+    {
+        buffer.insertCharacter(makePackedCell(styleID: curStyleID,
+                                              scalar: Unicode.Scalar(0xFFFD)!,
+                                              width: 1,
+                                              payloadCode: resolveActiveHyperlinkPayloadCode()))
+        cursorStartsNewGrapheme = false
+    }
     
     // TODO: was this unused
     var lastBufferCol: Int = 0
@@ -2090,7 +2138,7 @@ open class Terminal {
         // up the fast path for the whole slice over a single accented letter,
         // which costs about 3x on otherwise-ASCII text.
         if charset == nil && readingBuffer.putbackBuffer.isEmpty {
-            let end = ByteRunScanner.firstNonASCIIByte(in: pending, from: pending.startIndex)
+            let end = ByteRunScanner.firstDELOrNonASCIIByte(in: pending, from: pending.startIndex)
             if end > pending.startIndex {
                 // No updateRange call: getUpdateRange finds the row from
                 // its line generation.
@@ -2138,7 +2186,7 @@ open class Terminal {
         var previousScalar: UInt32?
 
         if charset == nil && readingBuffer.putbackBuffer.isEmpty {
-            let end = ByteRunScanner.firstNonASCIIByte(in: data, from: pendingStart)
+            let end = ByteRunScanner.firstDELOrNonASCIIByte(in: data, from: pendingStart)
             if end > pendingStart {
                 // See handlePrint: no updateRange call.
                 let consumed = buffer.insertAsciiRun(
@@ -2510,11 +2558,11 @@ open class Terminal {
             }
         }
 
-        func putBack(_ code: UInt8) {
-            var pending = [code]
-            pending.reserveCapacity(bytesLeft() + 1)
-            while hasNext() {
-                pending.append(getNext())
+        func putBack(from index: Int) {
+            var pending: [UInt8] = []
+            pending.reserveCapacity(totalCount - index)
+            for position in index..<totalCount {
+                pending.append(byte(at: position))
             }
             readingBuffer.putbackBuffer = pending
         }
@@ -2532,10 +2580,14 @@ open class Terminal {
             
             let n = UnicodeUtil.expectedSizeFromFirstByte(code)
 
-            if n == -1 || n == 1 {
-                // n == -1 means an Invalid UTF-8 sequence, client sent us some junk, happens if we run
-                // with the wrong locale set for example if LANG=en, still we handle it here
-
+            if n == -1 {
+                // A byte that cannot start a character: a stray continuation
+                // byte, C0/C1 lead bytes of overlong forms, or F5-FF.
+                insertReplacementCharacter(buffer: buffer)
+                previousScalar = 0xFFFD
+                continue
+            }
+            if n == 1 {
                 // get charset replacement character
                 // charset are only defined for ASCII, therefore we only
                 // search for an replacement char if code < 127
@@ -2569,45 +2621,45 @@ open class Terminal {
                     cursorStartsNewGrapheme = false
                 }
                 continue
-            } else if bytesLeft() >= (n-1) {
-                // Decode the sequence in place; a temporary [UInt8] fed to
-                // UTF8.decode costs a heap allocation per character. On
-                // malformed input all n expected bytes stay consumed, even
-                // when the offending byte could start a new sequence — the
-                // same policy as the UTF8.decode call this replaces.
-                var value = UInt32(code) & (0x7F >> UInt32(n))
-                var wellFormed = true
-                for _ in 1..<n {
-                    let byte = getNext()
-                    if byte & 0xC0 != 0x80 {
-                        wellFormed = false
-                    }
-                    value = (value << 6) | (UInt32(byte) & 0x3F)
-                }
-                // Unicode.Scalar.init rejects surrogates and values above
-                // 0x10FFFF; the minimum rejects overlong encodings.
-                let minimum: UInt32 = n == 2 ? 0x80 : (n == 3 ? 0x800 : 0x10000)
-                if wellFormed, value >= minimum, let scalar = Unicode.Scalar(value) {
-                    decoded = scalar
-                } else {
-                    // Invalid UTF-8 sequence, fall back to interpreting the first byte
-                    let rune = UnicodeScalar(code)
-                    chWidth = UnicodeUtil.columnWidth(rune: rune)
-                    if chWidth > 0 {
-                        buffer.insertCharacter(makePackedCell(styleID: curStyleID,
-                                                              scalar: rune,
-                                                              width: Int8(chWidth),
-                                                              payloadCode: hyperlinkPayloadCode))
-                        previousScalar = UInt32(code)
-                        cursorStartsNewGrapheme = false
-                    }
-                    continue
-                }
-
-                chWidth = UnicodeUtil.columnWidth(rune: decoded)
             } else {
-                putBack(code)
-                return
+                // Decode the sequence in place; a temporary [UInt8] fed to
+                // UTF8.decode costs a heap allocation per character.
+                //
+                // Malformed input reads as U+FFFD for its maximal subpart (the
+                // Unicode recommendation, as xterm does): the lead byte and the
+                // continuation bytes that still fit it. The byte that does not
+                // fit is read again on its own, so an ASCII byte after a broken
+                // sequence is not lost. The second byte's range also rules out
+                // overlong forms, surrogates and values above U+10FFFF.
+                let sequenceStart = inputIndex - 1
+                var value = UInt32(code) & (0x7F >> UInt32(n))
+                var read = 1
+                while read < n && hasNext() {
+                    let next = byte(at: inputIndex)
+                    let fits: Bool
+                    if read == 1 {
+                        fits = UnicodeUtil.isValidSecondByte(next, after: code)
+                    } else {
+                        fits = next & 0xC0 == 0x80
+                    }
+                    guard fits else { break }
+                    value = (value << 6) | (UInt32(next) & 0x3F)
+                    inputIndex += 1
+                    read += 1
+                }
+                if read < n {
+                    if hasNext() {
+                        insertReplacementCharacter(buffer: buffer)
+                        previousScalar = 0xFFFD
+                        continue
+                    }
+                    // The run ends inside the character: keep its bytes for
+                    // the next one.
+                    putBack(from: sequenceStart)
+                    return
+                }
+                decoded = Unicode.Scalar(value)!
+                chWidth = UnicodeUtil.columnWidth(rune: decoded)
             }
 
             if chWidth < 0 {

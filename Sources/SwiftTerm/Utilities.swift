@@ -42,6 +42,22 @@ struct UnicodeUtil {
         return b < 0xF5 ? 4 : -1
     }
     
+    /// True when `byte` can follow the lead byte `first` of a multi-byte
+    /// UTF-8 sequence (Unicode Table 3-7). The narrower ranges after E0, ED,
+    /// F0 and F4 rule out overlong forms, surrogates and values above
+    /// U+10FFFF at the second byte already.
+    @inline(__always)
+    static func isValidSecondByte (_ byte: UInt8, after first: UInt8) -> Bool
+    {
+        switch first {
+        case 0xE0: return byte >= 0xA0 && byte <= 0xBF
+        case 0xED: return byte >= 0x80 && byte <= 0x9F
+        case 0xF0: return byte >= 0x90 && byte <= 0xBF
+        case 0xF4: return byte >= 0x80 && byte <= 0x8F
+        default: return byte & 0xC0 == 0x80
+        }
+    }
+
     struct LH {
         var lo: UInt32
         var hi: UInt32
