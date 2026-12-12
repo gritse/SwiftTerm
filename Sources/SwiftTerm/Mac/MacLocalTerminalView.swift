@@ -437,7 +437,10 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate {
         processDelegate?.sizeChanged (source: self, newCols: newCols, newRows: newRows)
     }
     
-    public func clipboardCopy(source: TerminalView, content: Data) {
+    // The OSC 52 clipboard, on `NSPasteboard.general`. These are `open` so a
+    // subclass can decide what a program may read or write.
+
+    open func clipboardCopy(source: TerminalView, content: Data) {
         if let str = String (bytes: content, encoding: .utf8) {
             let pasteBoard = NSPasteboard.general
             pasteBoard.clearContents()
@@ -445,7 +448,7 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate {
         }
     }
     
-    public func clipboardRead(source: TerminalView) -> Data? {
+    open func clipboardRead(source: TerminalView) -> Data? {
         guard let str = NSPasteboard.general.string(forType: .string) else {
             return nil
         }
