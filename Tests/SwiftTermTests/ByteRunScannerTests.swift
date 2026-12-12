@@ -17,8 +17,8 @@ final class ByteRunScannerTests {
             for start in lowerBound...upperBound {
                 #expect(ByteRunScanner.firstC0Byte(in: bytes, from: start) ==
                         scalarFirstC0Byte(in: bytes, from: start))
-                #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes, from: start) ==
-                        scalarFirstDELOrNonASCIIByte(in: bytes, from: start))
+                #expect(ByteRunScanner.firstNonASCIIByte(in: bytes, from: start) ==
+                        scalarFirstNonASCIIByte(in: bytes, from: start))
             }
         }
     }
@@ -32,13 +32,11 @@ final class ByteRunScannerTests {
             #expect(ByteRunScanner.firstC0Byte(in: bytes, from: bytes.startIndex) ==
                     bytes.startIndex + matchOffset)
 
-            for stop: UInt8 in [0x7F, 0x80, 0xFF] {
-                storage[lowerBound + matchOffset] = stop
-                let nonASCIIBytes = storage[lowerBound..<(lowerBound + 64)]
-                #expect(ByteRunScanner.firstDELOrNonASCIIByte(
-                    in: nonASCIIBytes,
-                    from: nonASCIIBytes.startIndex) == nonASCIIBytes.startIndex + matchOffset)
-            }
+            storage[lowerBound + matchOffset] = 0x80
+            let nonASCIIBytes = storage[lowerBound..<(lowerBound + 64)]
+            #expect(ByteRunScanner.firstNonASCIIByte(
+                in: nonASCIIBytes,
+                from: nonASCIIBytes.startIndex) == nonASCIIBytes.startIndex + matchOffset)
 
         }
     }
@@ -58,8 +56,8 @@ final class ByteRunScannerTests {
             let start = bytes.startIndex + (length == 0 ? 0 : iteration % (length + 1))
             #expect(ByteRunScanner.firstC0Byte(in: bytes, from: start) ==
                     scalarFirstC0Byte(in: bytes, from: start))
-            #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes, from: start) ==
-                    scalarFirstDELOrNonASCIIByte(in: bytes, from: start))
+            #expect(ByteRunScanner.firstNonASCIIByte(in: bytes, from: start) ==
+                    scalarFirstNonASCIIByte(in: bytes, from: start))
         }
     }
 
@@ -81,8 +79,8 @@ final class ByteRunScannerTests {
             for start in 0...length {
                 #expect(ByteRunScanner.firstC0Byte(in: bytes.span, from: start) ==
                         scalarFirstC0Byte(in: bytes, from: lowerBound + start) - lowerBound)
-                #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes.span, from: start) ==
-                        scalarFirstDELOrNonASCIIByte(in: bytes, from: lowerBound + start) - lowerBound)
+                #expect(ByteRunScanner.firstNonASCIIByte(in: bytes.span, from: start) ==
+                        scalarFirstNonASCIIByte(in: bytes, from: lowerBound + start) - lowerBound)
                 #expect(ByteRunScanner.firstC0OrByte(0x3b, in: bytes.span, from: start) ==
                         scalarFirstC0OrByte(0x3b, in: bytes, from: lowerBound + start) - lowerBound)
             }
@@ -97,11 +95,9 @@ final class ByteRunScannerTests {
             #expect(ByteRunScanner.firstC0Byte(
                 in: storage[lowerBound..<(lowerBound + 64)].span, from: 0) == matchOffset)
 
-            for stop: UInt8 in [0x7F, 0x80, 0xFF] {
-                storage[lowerBound + matchOffset] = stop
-                #expect(ByteRunScanner.firstDELOrNonASCIIByte(
-                    in: storage[lowerBound..<(lowerBound + 64)].span, from: 0) == matchOffset)
-            }
+            storage[lowerBound + matchOffset] = 0x80
+            #expect(ByteRunScanner.firstNonASCIIByte(
+                in: storage[lowerBound..<(lowerBound + 64)].span, from: 0) == matchOffset)
 
             storage[lowerBound + matchOffset] = 0x3b
             #expect(ByteRunScanner.firstC0OrByte(
@@ -124,8 +120,8 @@ final class ByteRunScannerTests {
             let start = length == 0 ? 0 : iteration % (length + 1)
             #expect(ByteRunScanner.firstC0Byte(in: bytes.span, from: start) ==
                     scalarFirstC0Byte(in: bytes, from: prefixCount + start) - prefixCount)
-            #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes.span, from: start) ==
-                    scalarFirstDELOrNonASCIIByte(in: bytes, from: prefixCount + start) - prefixCount)
+            #expect(ByteRunScanner.firstNonASCIIByte(in: bytes.span, from: start) ==
+                    scalarFirstNonASCIIByte(in: bytes, from: prefixCount + start) - prefixCount)
             #expect(ByteRunScanner.firstC0OrByte(0x07, in: bytes.span, from: start) ==
                     scalarFirstC0OrByte(0x07, in: bytes, from: prefixCount + start) - prefixCount)
         }
@@ -150,9 +146,9 @@ final class ByteRunScannerTests {
             #expect(finish(ByteRunScanner.wordScanC0(in: span, from: start), bytes) { $0 < 0x20 } == c0)
             #expect(finish(ByteRunScanner.vectorScanC0(in: span, from: start), bytes) { $0 < 0x20 } == c0)
 
-            let nonASCII = scalarFirstDELOrNonASCIIByte(in: bytes, from: start)
-            #expect(finish(ByteRunScanner.wordScanDELOrNonASCII(in: span, from: start), bytes) { $0 >= 0x7F } == nonASCII)
-            #expect(finish(ByteRunScanner.vectorScanDELOrNonASCII(in: span, from: start), bytes) { $0 >= 0x7F } == nonASCII)
+            let nonASCII = scalarFirstNonASCIIByte(in: bytes, from: start)
+            #expect(finish(ByteRunScanner.wordScanNonASCII(in: span, from: start), bytes) { $0 >= 0x80 } == nonASCII)
+            #expect(finish(ByteRunScanner.vectorScanNonASCII(in: span, from: start), bytes) { $0 >= 0x80 } == nonASCII)
 
             let either = scalarFirstC0OrByte(target, in: bytes, from: start)
             let matches: (UInt8) -> Bool = { $0 < 0x20 || $0 == target }
@@ -183,13 +179,64 @@ final class ByteRunScannerTests {
         return bytes.endIndex
     }
 
-    private func scalarFirstDELOrNonASCIIByte(in bytes: ArraySlice<UInt8>, from start: Int) -> Int {
-        for index in start..<bytes.endIndex where bytes[index] >= 0x7F {
+    private func scalarFirstNonASCIIByte(in bytes: ArraySlice<UInt8>, from start: Int) -> Int {
+        for index in start..<bytes.endIndex where bytes[index] >= 0x80 {
             return index
         }
         return bytes.endIndex
     }
 
+}
+
+extension ByteRunScannerTests {
+    @Test func delScannersMatchAScalarSearch() {
+        var generator = DeterministicByteGenerator(state: 0x4445_4c53_4341_4e00)
+
+        for iteration in 0..<1_000 {
+            let prefixCount = iteration % 8
+            let length = (iteration * 73) % 258
+            var storage = (0..<(prefixCount + length + 3)).map { _ in 0x20 + generator.next() % 0x5f }
+            for _ in 0..<(iteration % 3) where length > 0 {
+                let stops: [UInt8] = [0x7F, 0x80, 0xFF, generator.next()]
+                storage[prefixCount + Int(generator.next()) % length] = stops[iteration % 4]
+            }
+
+            let bytes = storage[prefixCount..<(prefixCount + length)]
+            let start = bytes.startIndex + (length == 0 ? 0 : iteration % (length + 1))
+            let expected = bytes[start...].firstIndex { $0 >= 0x7F } ?? bytes.endIndex
+            let span = bytes.span
+            let spanStart = start - prefixCount
+
+            #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes, from: start) == expected)
+            #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: span, from: spanStart) == expected - prefixCount)
+            #expect(finishDEL(ByteRunScanner.wordScanDELOrNonASCII(in: span, from: spanStart), span)
+                    == expected - prefixCount)
+            #expect(finishDEL(ByteRunScanner.vectorScanDELOrNonASCII(in: span, from: spanStart), span)
+                    == expected - prefixCount)
+        }
+    }
+
+    @Test func delScannersFindMatchesInEveryVectorLane() {
+        let lowerBound = 3
+        for matchOffset in 0..<64 {
+            for stop: UInt8 in [0x7F, 0x80, 0xFF] {
+                var storage = Array(repeating: UInt8(0x41), count: 70)
+                storage[lowerBound + matchOffset] = stop
+                let bytes = storage[lowerBound..<(lowerBound + 64)]
+                #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes, from: bytes.startIndex)
+                        == bytes.startIndex + matchOffset)
+                #expect(ByteRunScanner.firstDELOrNonASCIIByte(in: bytes.span, from: 0) == matchOffset)
+            }
+        }
+    }
+
+    private func finishDEL(_ index: Int, _ span: Span<UInt8>) -> Int {
+        var index = index
+        while index < span.count && span[index] < 0x7F {
+            index += 1
+        }
+        return index
+    }
 }
 
 private struct DeterministicByteGenerator {

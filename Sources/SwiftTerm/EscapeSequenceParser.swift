@@ -351,7 +351,9 @@ final class EscapeSequenceParser {
         
         // printables
         let printables = r (low: 0x20, high: 0x7f)
-        let executables = r (low: 0x00, high: 0x19) + r (low: 0x1c, high: 0x20)
+        // EM (0x19) is a control like the others around it: it ends a print
+        // run and does nothing, and a string or sequence goes on past it.
+        let executables = r (low: 0x00, high: 0x1a) + r (low: 0x1c, high: 0x20)
         table.add (codes: printables, state: .ground, action: .print, next: .ground)
         
         // global anywhere rules
@@ -652,6 +654,7 @@ final class EscapeSequenceParser {
         case 13:   terminal.cmdCarriageReturn()
         case 14:   terminal.cmdShiftOut()
         case 15:   terminal.cmdShiftIn()
+        case 0x19: break // EM
         case 0x84: terminal.cmdIndex()
         case 0x85: terminal.cmdNextLine()
         case 0x88: terminal.cmdTabSet()
@@ -1536,6 +1539,9 @@ final class EscapeSequenceParser {
                         // in the same read.
                         dcsHandler = nil
                         resetSerialAtStart = resetSerial
+                        if parseDepth == 1 {
+                            didResetDuringParse = false
+                        }
                     }
                 }
             case .collect:

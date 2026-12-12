@@ -1029,7 +1029,7 @@ open class Terminal {
             settingFgColor = false
 
             if options.ansi256PaletteStrategy != .xterm {
-                rebuildAnsiPalette(notifyDelegate: true, keepingChangedColors: true)
+                rebuildAnsiPalette(notifyDelegate: true, keepingProgramColors: true)
             }
         }
     }
@@ -1044,7 +1044,7 @@ open class Terminal {
             settingBgColor = false
 
             if options.ansi256PaletteStrategy != .xterm {
-                rebuildAnsiPalette(notifyDelegate: true, keepingChangedColors: true)
+                rebuildAnsiPalette(notifyDelegate: true, keepingProgramColors: true)
             }
         }
     }
@@ -1320,25 +1320,42 @@ open class Terminal {
         rebuildAnsiPalette(notifyDelegate: false)
     }
 
+    /// The palette entries a program set with OSC 4, one bit each, until
+    /// OSC 104 or a new installed palette gives them back.
+    private var programSetColors: [UInt64] = [0, 0, 0, 0]
+
+    private func markProgramSetColor(_ index: Int, _ set: Bool) {
+        guard index >= 0 && index < 256 else { return }
+        let bit = UInt64(1) << UInt64(index & 63)
+        if set {
+            programSetColors[index >> 6] |= bit
+        } else {
+            programSetColors[index >> 6] &= ~bit
+        }
+    }
+
+    private func isProgramSetColor(_ index: Int) -> Bool {
+        index >= 0 && index < 256 && programSetColors[index >> 6] & (UInt64(1) << UInt64(index & 63)) != 0
+    }
+
     /// Makes the palette again from the installed colors. With
-    /// `keepingChangedColors`, a color that a program set (OSC 4), and that
-    /// therefore differs from its default, stays: a new foreground or
-    /// background only moves the colors that still follow from them, as
-    /// xterm keeps OSC 4 colors until OSC 104.
-    private func rebuildAnsiPalette(notifyDelegate: Bool, keepingChangedColors: Bool = false) {
-        let previousDefaults = defaultAnsiColors
+    /// `keepingProgramColors`, the colors a program set (OSC 4) stay: a new
+    /// foreground or background only moves the colors that still follow
+    /// from them, as xterm keeps OSC 4 colors until OSC 104. Without it,
+    /// every color goes back to its default.
+    private func rebuildAnsiPalette(notifyDelegate: Bool, keepingProgramColors: Bool = false) {
         defaultAnsiColors = Color.setupDefaultAnsiColors(initialColors: installedColors,
                                                          strategy: options.ansi256PaletteStrategy,
                                                          backgroundColor: backgroundColor,
                                                          foregroundColor: foregroundColor)
-        if keepingChangedColors && previousDefaults.count == ansiColors.count {
+        if keepingProgramColors {
             var colors = defaultAnsiColors
-            for index in colors.indices where index < ansiColors.count
-                && ansiColors[index] != previousDefaults[index] {
+            for index in colors.indices where index < ansiColors.count && isProgramSetColor(index) {
                 colors[index] = ansiColors[index]
             }
             ansiColors = colors
         } else {
+            programSetColors = [0, 0, 0, 0]
             ansiColors = defaultAnsiColors
         }
         if notifyDelegate {
@@ -2625,8 +2642,9 @@ open class Terminal {
                 // Decode the sequence in place; a temporary [UInt8] fed to
                 // UTF8.decode costs a heap allocation per character.
                 //
-                // Malformed input reads as U+FFFD for its maximal subpart (the
-                // Unicode recommendation, as xterm does): the lead byte and the
+                // Malformed input reads as one U+FFFD for each maximal subpart
+                // (Unicode's Table 3-7 and its U+FFFD substitution practice, as
+                // the WHATWG Encoding Standard decodes): the lead byte and the
                 // continuation bytes that still fit it. The byte that does not
                 // fit is read again on its own, so an ASCII byte after a broken
                 // sequence is not lost. The second byte's range also rules out
@@ -3878,6 +3896,7 @@ open class Terminal {
 
     func resetAllColors ()
     {
+        programSetColors = [0, 0, 0, 0]
         ansiColors = defaultAnsiColors
         tdel?.colorChanged (source: self, idx: nil)
     }
@@ -3888,6 +3907,7 @@ open class Terminal {
             return
         }
         ansiColors [number] = defaultAnsiColors [number]
+        markProgramSetColor(number, false)
         tdel?.colorChanged(source: self, idx: number)
     }
     
@@ -4471,6 +4491,7 @@ open class Terminal {
             
             if let newColor = Color.parseColor (data [parsePos..<end]) {
                 ansiColors [color] = newColor
+                markProgramSetColor(color, true)
                 tdel?.colorChanged (source: self, idx: color)
             }
             parsePos = end+1

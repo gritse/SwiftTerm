@@ -130,6 +130,21 @@ final class ReadBoundaryTests {
         expectSameAtEveryCut(bytes("hé ✓日🎉e\u{301}"), line: "hé ✓日🎉e\u{301}", cursorX: 9)
     }
 
+    // MARK: EM
+
+    @Test func emIsAControlLikeTheOthers() {
+        expectSameAtEveryCut(bytes("ab", 0x19, "cd"), line: "abcd", cursorX: 4)
+        // It ends a character left incomplete, as any control does.
+        expectSameAtEveryCut(bytes(0xE1, 0x80, 0x19, 0x80), line: "\u{FFFD}\u{FFFD}", cursorX: 2)
+    }
+
+    @Test func emInsideACommandDoesNotEndIt() {
+        let (terminal, delegate) = TerminalTestHarness.makeTerminal(cols: 20, rows: 4)
+        terminal.feed(byteArray: bytes("\u{1b}]2;ti", 0x19, "tle\u{07}x"))
+        #expect(delegate.terminalTitles.last == "title")
+        #expect(line(0, of: terminal) == "x")
+    }
+
     // MARK: RIS
 
     @Test func sequenceAfterAResetReadsTheSameAtEveryCut() {
@@ -159,10 +174,11 @@ final class ReadBoundaryTests {
 
     private static let parts: [[UInt8]] = [
         [0x1B], [0x1B, 0x63], [0x7F], [0x80], [0x9C], [0xA9], [0xBF], [0xC3], [0xE2, 0x9C], [0xF0, 0x9F],
-        [0xFF], [0x07], [0x0A], [0x0D], [0x18],
+        [0xFF], [0x07], [0x0A], [0x0D], [0x18], [0x00], [0x19], [0x1A], [0x0E], [0x0F],
+        [0x1B, 0x9B], [0x1B, 0x90], [0x1B, 0x9D], [0x1B, 0x9F],
     ] + [
         "a", "b", "hello ", "é", "✓", "日", "🎉", "\u{301}", "[", "]", ";", "1", "3", "m", "c", "\\",
-        "\u{1b}[31m", "\u{1b}[0m", "\u{1b}]2;title\u{07}", "\u{1b}[2J", "\u{1b}[3;4H", "\r\n",
+        "\u{1b}[31m", "\u{1b}[0m", "\u{1b}]2;title\u{07}", "\u{1b}[2J", "\u{1b}[3;4H", "\r\n", "\u{1b})0", "q",
     ].map { Array($0.utf8) }
 
     @Test(arguments: 1...40 as ClosedRange<UInt64>)
@@ -204,6 +220,20 @@ final class ReadBoundaryTests {
         terminal.feed(text: "\u{1b}]104;2\u{07}")
         #expect(terminal.ansiColors[2] == terminal.defaultAnsiColors[2])
         #expect(terminal.ansiColors[2] != Color(red8: 0xff, green8: 0, blue8: 0))
+    }
+
+    @Test func colorSetToItsDefaultStaysWhenTheForegroundChanges() {
+        let terminal = makeTerminal()
+        let set = terminal.ansiColors[232]
+        let other = terminal.ansiColors[233]
+        terminal.feed(text: "\u{1b}]4;232;\(set.formatAsXcolor())\u{07}\u{1b}]10;#ffff00\u{07}")
+        #expect(terminal.ansiColors[232] == set)
+        #expect(terminal.ansiColors[233] == terminal.defaultAnsiColors[233])
+        #expect(terminal.ansiColors[233] != other)
+
+        // A newly installed palette gives every color back.
+        terminal.installPalette(colors: Array(terminal.installedColors))
+        #expect(terminal.ansiColors == terminal.defaultAnsiColors)
     }
 
     @Test func foregroundChangeStillMovesTheColorsThatFollowIt() {

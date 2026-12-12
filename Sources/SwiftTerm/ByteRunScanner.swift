@@ -13,7 +13,7 @@ internal enum ByteRunScanner {
     /// from every print position; a vector costs more than a few byte loads.
     private static let scalarPrefix = 8
     private static let space = ByteVector(repeating: 0x20)
-    private static let del = ByteVector(repeating: 0x7F)
+    private static let nonASCII = ByteVector(repeating: 0x80)
 
     /// Returns the first index whose byte is below 0x20.
     /// Returns `bytes.endIndex` when all remaining bytes are 0x20 or higher.
@@ -62,32 +62,31 @@ internal enum ByteRunScanner {
         return bytes.count
     }
 
-    /// Returns the first index whose byte is DEL (0x7F) or higher: the end of
-    /// the run that the ASCII print path can copy into cells as it is.
-    /// Returns `bytes.endIndex` when there is no such byte.
+    /// Returns the first index whose byte is 0x80 or higher.
+    /// Returns `bytes.endIndex` when all remaining bytes are ASCII.
     @inline(__always)
-    static func firstDELOrNonASCIIByte(in bytes: ArraySlice<UInt8>, from start: Int) -> Int {
+    static func firstNonASCIIByte(in bytes: ArraySlice<UInt8>, from start: Int) -> Int {
         precondition(start >= bytes.startIndex && start <= bytes.endIndex)
 #if compiler(>=6.4)
         let baseIndex = bytes.startIndex
-        let offset = firstDELOrNonASCIIByte(in: bytes.span, from: start - baseIndex)
+        let offset = firstNonASCIIByte(in: bytes.span, from: start - baseIndex)
         return baseIndex + offset
 #else
-        return legacyFirstDELOrNonASCIIByte(in: bytes, from: start)
+        return legacyFirstNonASCIIByte(in: bytes, from: start)
 #endif
     }
 
-    /// Returns the first index whose byte is DEL (0x7F) or higher.
-    /// Returns `bytes.count` when there is no such byte.
+    /// Returns the first index whose byte is 0x80 or higher.
+    /// Returns `bytes.count` when all remaining bytes are ASCII.
     @inline(__always)
-    static func firstDELOrNonASCIIByte(in bytes: Span<UInt8>, from start: Int) -> Int {
+    static func firstNonASCIIByte(in bytes: Span<UInt8>, from start: Int) -> Int {
         precondition(start >= 0 && start <= bytes.count)
         guard start < bytes.count else { return bytes.count }
 
         var index = start
         let prefixEnd = min(index + scalarPrefix, bytes.count)
         while index < prefixEnd {
-            if bytes[index] >= 0x7F {
+            if bytes[index] >= 0x80 {
                 return index
             }
             index += 1
@@ -95,14 +94,14 @@ internal enum ByteRunScanner {
 
         if bytes.count - index >= vectorWidth {
 #if DEBUG
-            index = wordScanDELOrNonASCII(in: bytes, from: index)
+            index = wordScanNonASCII(in: bytes, from: index)
 #else
-            index = vectorScanDELOrNonASCII(in: bytes, from: index)
+            index = vectorScanNonASCII(in: bytes, from: index)
 #endif
         }
 
         while index < bytes.count {
-            if bytes[index] >= 0x7F {
+            if bytes[index] >= 0x80 {
                 return index
             }
             index += 1
@@ -167,13 +166,13 @@ internal enum ByteRunScanner {
     }
 
     @inline(__always)
-    static func vectorScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+    static func vectorScanNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
         let rawBytes = bytes.bytes
         var index = start
         while index <= bytes.count - vectorWidth {
             let vector = rawBytes.load(fromByteOffset: index, as: ByteVector.self)
-            if any(vector .>= del) {
-                for lane in 0..<vectorWidth where vector[lane] >= 0x7F {
+            if any(vector .>= nonASCII) {
+                for lane in 0..<vectorWidth where vector[lane] >= 0x80 {
                     return index + lane
                 }
             }
@@ -224,7 +223,7 @@ internal enum ByteRunScanner {
     }
 
     @inline(never)
-    static func vectorScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+    static func vectorScanNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
         bytes.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return start }
             let base = UnsafeRawPointer(baseAddress)
@@ -232,8 +231,8 @@ internal enum ByteRunScanner {
             while index <= buffer.count - vectorWidth {
                 let vector = base.loadUnaligned(
                     fromByteOffset: index, as: ByteVector.self)
-                if any(vector .>= del) {
-                    for lane in 0..<vectorWidth where vector[lane] >= 0x7F {
+                if any(vector .>= nonASCII) {
+                    for lane in 0..<vectorWidth where vector[lane] >= 0x80 {
                         return index + lane
                     }
                 }
@@ -283,10 +282,8 @@ internal enum ByteRunScanner {
         wordScan(bytes, from: start) { hasByte(below: 0x20, in: $0) }
     }
 
-    static func wordScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
-        // Adding one sets bit 7 of a DEL byte. A carry into the next byte
-        // comes only from 0xFF, which is a match itself.
-        wordScan(bytes, from: start) { ($0 | ($0 &+ lowBits)) & highBits != 0 }
+    static func wordScanNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+        wordScan(bytes, from: start) { $0 & highBits != 0 }
     }
 
     static func wordScanC0OrByte(
@@ -361,7 +358,7 @@ internal enum ByteRunScanner {
     }
 
     @inline(__always)
-    private static func legacyFirstDELOrNonASCIIByte(
+    private static func legacyFirstNonASCIIByte(
         in bytes: ArraySlice<UInt8>, from start: Int
     ) -> Int {
         guard start < bytes.endIndex else { return bytes.endIndex }
@@ -374,9 +371,9 @@ internal enum ByteRunScanner {
             while offset <= buffer.count - vectorWidth {
                 let vector = UnsafeRawPointer(baseAddress.advanced(by: offset))
                     .loadUnaligned(as: ByteVector.self)
-                let matches = vector .>= del
+                let matches = vector .>= nonASCII
                 if any(matches) {
-                    for lane in 0..<vectorWidth where vector[lane] >= 0x7F {
+                    for lane in 0..<vectorWidth where vector[lane] >= 0x80 {
                         return baseIndex + offset + lane
                     }
                 }
@@ -384,7 +381,7 @@ internal enum ByteRunScanner {
             }
 
             while offset < buffer.count {
-                if buffer[offset] >= 0x7F {
+                if buffer[offset] >= 0x80 {
                     return baseIndex + offset
                 }
                 offset += 1
@@ -393,6 +390,109 @@ internal enum ByteRunScanner {
         }
     }
 
+}
+
+// The end of the run that the ASCII print path copies into cells as it is: DEL
+// (0x7F) takes no cell, so it ends the run as a byte from 0x80 on does.
+extension ByteRunScanner {
+    private static let del = SIMD16<UInt8>(repeating: 0x7F)
+
+    /// Returns the first index whose byte is DEL (0x7F) or higher.
+    /// Returns `bytes.endIndex` when there is no such byte.
+    @inline(__always)
+    static func firstDELOrNonASCIIByte(in bytes: ArraySlice<UInt8>, from start: Int) -> Int {
+        precondition(start >= bytes.startIndex && start <= bytes.endIndex)
+#if compiler(>=6.4)
+        let baseIndex = bytes.startIndex
+        return baseIndex + firstDELOrNonASCIIByte(in: bytes.span, from: start - baseIndex)
+#else
+        var index = start
+        while index < bytes.endIndex {
+            if bytes[index] >= 0x7F {
+                return index
+            }
+            index += 1
+        }
+        return bytes.endIndex
+#endif
+    }
+
+    /// Returns the first index whose byte is DEL (0x7F) or higher.
+    /// Returns `bytes.count` when there is no such byte.
+    @inline(__always)
+    static func firstDELOrNonASCIIByte(in bytes: Span<UInt8>, from start: Int) -> Int {
+        precondition(start >= 0 && start <= bytes.count)
+        guard start < bytes.count else { return bytes.count }
+
+        var index = start
+        let prefixEnd = min(index + scalarPrefix, bytes.count)
+        while index < prefixEnd {
+            if bytes[index] >= 0x7F {
+                return index
+            }
+            index += 1
+        }
+
+        if bytes.count - index >= vectorWidth {
+#if DEBUG
+            index = wordScanDELOrNonASCII(in: bytes, from: index)
+#else
+            index = vectorScanDELOrNonASCII(in: bytes, from: index)
+#endif
+        }
+
+        while index < bytes.count {
+            if bytes[index] >= 0x7F {
+                return index
+            }
+            index += 1
+        }
+        return bytes.count
+    }
+
+#if compiler(>=6.4)
+    @inline(__always)
+    static func vectorScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+        let rawBytes = bytes.bytes
+        var index = start
+        while index <= bytes.count - vectorWidth {
+            let vector = rawBytes.load(fromByteOffset: index, as: ByteVector.self)
+            if any(vector .>= del) {
+                for lane in 0..<vectorWidth where vector[lane] >= 0x7F {
+                    return index + lane
+                }
+            }
+            index += vectorWidth
+        }
+        return index
+    }
+#else
+    @inline(never)
+    static func vectorScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+        bytes.withUnsafeBufferPointer { buffer in
+            guard let baseAddress = buffer.baseAddress else { return start }
+            let base = UnsafeRawPointer(baseAddress)
+            var index = start
+            while index <= buffer.count - vectorWidth {
+                let vector = base.loadUnaligned(
+                    fromByteOffset: index, as: ByteVector.self)
+                if any(vector .>= del) {
+                    for lane in 0..<vectorWidth where vector[lane] >= 0x7F {
+                        return index + lane
+                    }
+                }
+                index += vectorWidth
+            }
+            return index
+        }
+    }
+#endif
+
+    static func wordScanDELOrNonASCII(in bytes: Span<UInt8>, from start: Int) -> Int {
+        // Adding one sets bit 7 of a DEL byte. A carry into the next byte
+        // comes only from 0xFF, which is a match itself.
+        wordScan(bytes, from: start) { ($0 | ($0 &+ lowBits)) & highBits != 0 }
+    }
 }
 
 extension Span where Element == UInt8 {
