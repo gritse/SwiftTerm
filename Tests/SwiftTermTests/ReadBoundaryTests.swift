@@ -230,10 +230,13 @@ final class ReadBoundaryTests {
         #expect(terminal.ansiColors[232] == set)
         #expect(terminal.ansiColors[233] == terminal.defaultAnsiColors[233])
         #expect(terminal.ansiColors[233] != other)
+        #expect(terminal.isPaletteColorSetByProgram(index: 232))
+        #expect(!terminal.isPaletteColorSetByProgram(index: 233))
 
         // A newly installed palette gives every color back.
         terminal.installPalette(colors: Array(terminal.installedColors))
         #expect(terminal.ansiColors == terminal.defaultAnsiColors)
+        #expect(!terminal.isPaletteColorSetByProgram(index: 232))
     }
 
     @Test func foregroundChangeStillMovesTheColorsThatFollowIt() {

@@ -8413,6 +8413,16 @@ open class Terminal {
         return ansiColors[index]
     }
 
+    /// Whether a program set this palette entry (OSC 4), and has not given it
+    /// back (OSC 104), since the palette was last installed. Such an entry
+    /// stays when the foreground or background moves the others. A copy of
+    /// the terminal's state writes these entries alone, after the default
+    /// colors, so that the others go on following them. Callers must
+    /// serialize access as for ``paletteColor(index:)``.
+    public func isPaletteColorSetByProgram(index: Int) -> Bool {
+        isProgramSetColor(index)
+    }
+
     /// Copies render state under one terminal lock. Do not call this method
     /// while you hold `terminalLock`. The copy does not clear pending damage.
     public func makeRenderSnapshot(scope: RenderSnapshotScope) -> TerminalRenderSnapshot {
