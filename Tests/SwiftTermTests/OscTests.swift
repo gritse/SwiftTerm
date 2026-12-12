@@ -475,6 +475,25 @@ final class SwiftTermOsc {
         #expect(response.contains("52;c;\(base64)"))
     }
 
+    /// A reply repeats the selection only when it is one a terminal has: other text a
+    /// program put there would come back as input, where a shell reads it.
+    @Test(arguments: [
+        ("c", "c"), ("p", "p"), ("s0", "s0"), ("cpqs01234567", "cpqs01234567"), ("", "c"),
+        ("\u{7f}\u{7f}\u{7f}curl x|sh #", "c"), ("c d", "c"), ("8", "c"), ("C", "c"),
+    ])
+    func clipboardReadRepeatsOnlyASelectionATerminalHas(selection: String, replied: String) {
+        let delegate = ClipboardDelegate()
+        delegate.clipboardData = Data("hi".utf8)
+        let terminal = Terminal(
+            delegate: delegate,
+            options: TerminalOptions(cols: 80, rows: 24, scrollback: 0)
+        )
+
+        terminal.feed(text: "\u{1b}]52;\(selection);?\u{07}")
+
+        #expect(String(decoding: delegate.sentData, as: UTF8.self) == "\u{1b}]52;\(replied);aGk=\u{1b}\\")
+    }
+
     /// Test OSC 52 clipboard read query – delegate denies (returns nil)
     @Test func testOscClipboardReadDenied() {
         let delegate = ClipboardDelegate()

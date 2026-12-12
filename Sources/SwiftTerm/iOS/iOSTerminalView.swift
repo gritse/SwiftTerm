@@ -4402,17 +4402,21 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
     }
     
     public nonisolated func clipboardRead(source: Terminal) -> Data? {
+        clipboardRead(source: source, selection: "c")
+    }
+
+    public nonisolated func clipboardRead(source: Terminal, selection: String) -> Data? {
         if Thread.isMainThread && !source.terminalLock.isLockedByCurrentThread {
             return MainActor.assumeIsolated {
-                terminalDelegate?.clipboardRead(source: self)
+                terminalDelegate?.clipboardRead(source: self, selection: selection)
             }
         }
 
         // Avoid main.sync here: OSC 52 can query the clipboard while the main
         // thread is parsing with the terminal lock held, which would deadlock.
-        let selectionChars = "c"
+        let selectionChars = selection
         DispatchQueue.main.async { [weak self] in
-            guard let self, let content = self.terminalDelegate?.clipboardRead(source: self) else {
+            guard let self, let content = self.terminalDelegate?.clipboardRead(source: self, selection: selection) else {
                 return
             }
             let base64 = content.base64EncodedString()

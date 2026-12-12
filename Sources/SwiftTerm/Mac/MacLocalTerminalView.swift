@@ -448,6 +448,10 @@ open class LocalProcessTerminalView: TerminalView, TerminalViewDelegate {
         }
     }
     
+    open func clipboardRead(source: TerminalView, selection: String) -> Data? {
+        clipboardRead(source: source)
+    }
+
     open func clipboardRead(source: TerminalView) -> Data? {
         guard let str = NSPasteboard.general.string(forType: .string) else {
             return nil

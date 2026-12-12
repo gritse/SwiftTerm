@@ -17,6 +17,7 @@ import SwiftTerm
 private final class GuardedClipboardView: LocalProcessTerminalView {
     var copied: [Data] = []
     var reads = 0
+    var selections: [String] = []
     var sent: [UInt8] = []
 
     override func clipboardCopy(source: TerminalView, content: Data) {
@@ -26,6 +27,11 @@ private final class GuardedClipboardView: LocalProcessTerminalView {
     override func clipboardRead(source: TerminalView) -> Data? {
         reads += 1
         return nil
+    }
+
+    override func clipboardRead(source: TerminalView, selection: String) -> Data? {
+        selections.append(selection)
+        return clipboardRead(source: source)
     }
 
     override func send(source: TerminalView, data: ArraySlice<UInt8>) {
@@ -68,6 +74,19 @@ private final class GuardedClipboardView: LocalProcessTerminalView {
         await nextTurn()
 
         #expect(view.reads == 1)
+        #expect(view.sent.isEmpty)
+    }
+
+    @MainActor @Test func aSubclassIsToldTheSelectionOnlyWhenATerminalHasIt() async {
+        let view = makeView()
+
+        view.feed(text: "\u{1b}]52;p;?\u{07}")
+        view.feed(text: "\u{1b}]52;\u{7f}rm -rf ~ #;?\u{07}")
+        await nextTurn()
+        await nextTurn()
+
+        #expect(view.selections == ["p", "c"])
+        #expect(view.reads == 2)
         #expect(view.sent.isEmpty)
     }
 }

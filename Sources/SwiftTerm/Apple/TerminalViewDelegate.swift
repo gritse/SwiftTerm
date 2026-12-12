@@ -186,6 +186,10 @@ public protocol TerminalViewDelegate: AnyObject {
      */
     func clipboardRead(source: TerminalView) -> Data?
 
+    /// The OSC 52 query with the selection it names, already limited to `c`, `p`,
+    /// `q`, `s` and `0` to `7` (else `c`). The default calls `clipboardRead(source:)`.
+    func clipboardRead(source: TerminalView, selection: String) -> Data?
+
     /// Returns the Kitty clipboard services that this host explicitly supports.
     func kittyClipboardCapabilities(source: TerminalView) -> KittyClipboardCapabilities
 
@@ -314,6 +318,10 @@ public protocol TerminalViewDelegate: AnyObject {
 }
 
 public extension TerminalViewDelegate {
+    func clipboardRead(source: TerminalView, selection: String) -> Data? {
+        clipboardRead(source: source)
+    }
+
     func bell (source: TerminalView, style: BellStyle) {
         if style.playsSound {
             bell (source: source)

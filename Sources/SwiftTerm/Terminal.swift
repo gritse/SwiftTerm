@@ -237,6 +237,11 @@ public protocol TerminalDelegate: AnyObject {
      */
     func clipboardRead(source: Terminal) -> TerminalData?
 
+    /// The OSC 52 query with the selection it names: one or more of `c`, `p`, `q`,
+    /// `s` and `0` to `7`, or `c` for anything else, so that a reply never echoes
+    /// other text a program chose. The default calls `clipboardRead(source:)`.
+    func clipboardRead(source: Terminal, selection: String) -> TerminalData?
+
     /// Accept an asynchronous OSC 52 read. Return false to use clipboardRead.
     /// Complete an accepted read on the terminal host executor.
     /// The default preserves the synchronous delegate used by existing hosts.
@@ -4191,23 +4196,34 @@ open class Terminal {
     // the selection/clipboard buffer.  On Apple platforms every selection maps
     // to the system clipboard, so we accept any value.  An empty <sel> is
     // treated as "c" (system clipboard).
+    /// The selections an OSC 52 query may name, which a reply repeats.
+    static let clipboardSelectionCharacters = Set("cpqs01234567".utf8)
+
+    /// The selection of an OSC 52 command as a reply may repeat it: one or more of
+    /// `c`, `p`, `q`, `s` and `0` to `7`, else `c`. Anything else a program put there
+    /// would come back as input, where a shell reads it.
+    static func clipboardSelection(_ bytes: ArraySlice<UInt8>) -> String {
+        guard !bytes.isEmpty, bytes.allSatisfy(clipboardSelectionCharacters.contains) else {
+            return "c"
+        }
+
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
     func oscClipboard (_ data: ArraySlice<UInt8>) {
         // Find the semicolon that separates the selection identifier from the payload.
         guard let sepIdx = data.firstIndex(of: UInt8(ascii: ";")) else {
             return
         }
 
-        let selectionSlice = data[data.startIndex..<sepIdx]
-        let selectionChars = selectionSlice.isEmpty
-            ? "c"
-            : (terminalStringASCII(selectionSlice) ?? "c")
+        let selectionChars = Terminal.clipboardSelection(data[data.startIndex..<sepIdx])
 
         let payload = data[(sepIdx + 1)...]
 
         if payload.count == 1 && payload[payload.startIndex] == UInt8(ascii: "?") {
             if tdel?.clipboardReadRequest(source: self, selection: selectionChars) == true { return }
             // Read / query – ask the delegate for clipboard contents.
-            guard let content = tdel?.clipboardRead(source: self) else {
+            guard let content = tdel?.clipboardRead(source: self, selection: selectionChars) else {
                 return
             }
             let base64 = terminalBase64Encode(content)
@@ -10903,6 +10919,10 @@ public extension TerminalDelegate {
     
     func clipboardRead(source: Terminal) -> TerminalData? {
         return nil
+    }
+
+    func clipboardRead(source: Terminal, selection: String) -> TerminalData? {
+        clipboardRead(source: source)
     }
 
     func terminalControlBytesForPaste(source: Terminal) -> Set<UInt8> {
