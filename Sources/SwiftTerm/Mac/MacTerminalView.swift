@@ -1626,7 +1626,17 @@ open class TerminalView: NSView, NSUserInterfaceValidations, TerminalDelegate {
         if scrollerStyle == .overlay, !scroller.isHidden, scroller.frame.contains(point) {
             return scroller
         }
-        return super.hitTest(point)
+        let hit = super.hitTest(point)
+#if canImport(MetalKit)
+        // The Metal surface draws the terminal and takes no input. AppKit makes
+        // the view a click hits first responder, and only that view: a click
+        // that hit the surface left the keyboard where it was, so a host with
+        // several terminals in a window could not focus one by a click.
+        if let hit, hit === metalView {
+            return self
+        }
+#endif
+        return hit
     }
 
     /// This method sents the `nativeForegroundColor` and `nativeBackgroundColor`

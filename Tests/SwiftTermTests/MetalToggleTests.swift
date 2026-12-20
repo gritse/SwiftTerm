@@ -114,6 +114,25 @@ struct MetalToggleTests {
         }
     }
 
+    /// AppKit makes the view a click hits first responder, and only that view.
+    /// The Metal surface covers the terminal and accepts no keyboard, so a hit
+    /// on it has to be a hit on the terminal view, as it is without Metal:
+    /// otherwise a click never moves the keyboard to a terminal.
+    @Test(.enabled(if: MetalToggleTests.metalIsUsable)) func aClickOnTheMetalSurfaceHitsTheTerminalView() throws {
+        let view = makeView()
+        defer { view.frameDriver.invalidate() }
+        let point = NSPoint(x: 100, y: 100)
+
+        #expect(view.hitTest(point) === view)
+
+        try view.setUseMetal(true)
+        #expect(view.metalView != nil)
+        #expect(view.hitTest(point) === view)
+
+        try view.setUseMetal(false)
+        #expect(view.hitTest(point) === view)
+    }
+
     /// `requestRedraw` is the documented replacement for `setNeedsDisplay` and
     /// has to be safe in both renderer states, including from another thread.
     @Test(.enabled(if: MetalToggleTests.metalIsUsable)) func requestRedrawIsSafeInEitherState() throws {
