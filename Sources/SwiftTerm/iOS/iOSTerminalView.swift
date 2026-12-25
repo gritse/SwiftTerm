@@ -3429,6 +3429,146 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         }
     }
 
+    /// A key that types no character, as a host's own row of keys has them.
+    public enum FunctionalKey: Sendable, CaseIterable {
+        case escape
+        case tab
+        case enter
+        case backspace
+        case delete
+        case up
+        case down
+        case left
+        case right
+        case home
+        case end
+        case pageUp
+        case pageDown
+    }
+
+    /// Presses a functional key as a hardware keyboard does, for a host that
+    /// has keys of its own on screen.
+    ///
+    /// The key is encoded as the running program asked for it, by the encoder
+    /// the hardware keys go through: the legacy sequences, with the cursor
+    /// keys' application mode, and the kitty keyboard protocol with the flags
+    /// the program set. So Escape is `ESC` for one program and `CSI 27 u` for
+    /// the next, which bytes sent by the host cannot be. What is sent goes
+    /// the way typed input goes, ``TerminalViewDelegate/send(source:data:)``.
+    ///
+    /// It is one press: nothing repeats, and no release follows, also for a
+    /// program that asked for the types of events, to which a press with no
+    /// type is a press.
+    ///
+    /// - While the input system composes a text, which the view then has as
+    ///   marked text, nothing is sent and nothing held is used up, as a
+    ///   hardware keyboard's key goes to the input system then and not to
+    ///   the program. A host that wants its key to count ends the
+    ///   composition first, with ``unmarkText()``, which commits the text.
+    /// - A ``controlModifier`` or ``metaModifier`` that is held counts as
+    ///   `ctrl` or `alt` for this key, and is used up by it. As for a key
+    ///   that types, the control that counts is that of the view's
+    ///   ``TerminalAccessory`` while it has one.
+    /// - `alt` counts whatever ``optionAsMetaKey`` says: that is about what
+    ///   the Option key of a keyboard types.
+    /// - Enter and Backspace without a modifier go the way of the keyboard's
+    ///   own, ``insertText(_:)`` with a line feed and ``deleteBackward()``,
+    ///   which also keep the text the input system works on. With a modifier
+    ///   they are encoded as the other keys are. A hardware keyboard's reach
+    ///   the view as text, without their modifiers.
+    /// - Page Up and Page Down without a modifier, while the program has not
+    ///   set the cursor keys' application mode, do what ``pageUp()`` and
+    ///   ``pageDown()`` do, as from a hardware keyboard: they scroll what the
+    ///   view shows of the main screen, and are sent on the alternate one.
+    /// - Left and Right are not swapped in a right-to-left line, as
+    ///   ``sendKeyLeft()`` and ``sendKeyRight()`` swap them: a hardware
+    ///   keyboard's are not either.
+    ///
+    /// - Parameters:
+    ///   - key: The key.
+    ///   - modifiers: The modifiers held with it. The locks, `capsLock` and
+    ///     `numLock`, do not count for a legacy sequence, and the key is sent
+    ///     as without them. `super`, `hyper` and `meta` have no legacy
+    ///     sequence: with one of them, a program that did not ask for the
+    ///     kitty keyboard protocol is sent nothing. A page key with none of
+    ///     `shift`, `alt`, `ctrl` and `super` is one without a modifier.
+    /// - Returns: `true` if anything was sent, which says nothing of whether
+    ///   the program took it. `false` while a text is composed, for a page
+    ///   key that only scrolled the view, and for a key that has no sequence
+    ///   with those modifiers.
+    @discardableResult
+    public func press(_ key: FunctionalKey, modifiers: KittyKeyboardModifiers = []) -> Bool {
+        // The input system has the keys while it composes. Enter and
+        // Backspace the keyboard's own way would work on the marked text,
+        // which the program never had.
+        guard !kittyIsComposing else { return false }
+
+        var modifiers = modifiers
+
+        if terminalAccessory?.controlModifier ?? controlModifier {
+            modifiers.insert(.ctrl)
+            terminalAccessory?.controlModifier = false
+            controlModifier = false
+        }
+        if metaModifier {
+            modifiers.insert(.alt)
+            metaModifier = false
+        }
+
+        let functionKey: KittyFunctionalKey
+        switch key {
+        case .escape: functionKey = .escape
+        case .tab: functionKey = .tab
+        case .enter: functionKey = .enter
+        case .backspace: functionKey = .backspace
+        case .delete: functionKey = .delete
+        case .up: functionKey = .up
+        case .down: functionKey = .down
+        case .left: functionKey = .left
+        case .right: functionKey = .right
+        case .home: functionKey = .home
+        case .end: functionKey = .end
+        case .pageUp: functionKey = .pageUp
+        case .pageDown: functionKey = .pageDown
+        }
+
+        if modifiers.isEmpty {
+            switch key {
+            case .enter:
+                insertText("\n")
+                return true
+            case .backspace:
+                deleteBackward()
+                return true
+            default:
+                break
+            }
+        }
+
+        let state = withTerminal { ($0.applicationCursor, $0.isDisplayBufferAlternate) }
+        if IOSKittyInputPolicy.shouldScrollPageLocally(key: functionKey,
+                                                       modifiers: modifiers,
+                                                       applicationCursor: state.0) {
+            if key == .pageUp {
+                pageUp()
+            } else {
+                pageDown()
+            }
+            return state.1
+        }
+
+        if key == .enter {
+            resetInputBuffer()
+        }
+        return sendKittyEvent(KittyKeyEvent(key: .functional(functionKey),
+                                            modifiers: modifiers,
+                                            eventType: .press,
+                                            text: nil,
+                                            shiftedKey: nil,
+                                            baseLayoutKey: nil,
+                                            composing: kittyIsComposing))
+    }
+
     // Extend the unmarked Korean fallback to compound vowels and finals as
     // well as the first final: 도 + ㅣ -> 되, 안 + ㅎ -> 않, 우 + ㅇ -> 웅.
     private func tryComposeKoreanSyllable(_ text: String, applyModifiers: Bool) -> Bool {
