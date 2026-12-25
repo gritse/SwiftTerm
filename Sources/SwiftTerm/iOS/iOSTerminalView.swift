@@ -2724,6 +2724,49 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
         lastLayoutBounds = currentBounds
     }
 
+    /// Gives the terminal the columns and rows that fit the view's bounds.
+    ///
+    /// A layout does that only when the size of the bounds changed. A terminal
+    /// that was given other columns and rows since, as by
+    /// ``resize(cols:rows:)``, keeps them for as long as the bounds stay as
+    /// they are. So a host that shows a session in the size the session has,
+    /// and then wants the view's own size again, calls this.
+    ///
+    /// Unlike ``resize(cols:rows:)`` this does not soft reset the terminal,
+    /// which takes back what the running program set: among others the modes
+    /// of the cursor keys and of the keypad, a hidden cursor, the insert mode
+    /// and the palette.
+    ///
+    /// ``TerminalViewDelegate/sizeChanged(source:newCols:newRows:)`` is called
+    /// before this returns, if the columns or the rows changed, or if they
+    /// stayed and the terminal had another size of a cell in pixels than the
+    /// view has now. Otherwise the delegate is told nothing.
+    ///
+    /// Bounds that hold fewer than two columns or less than one row are no
+    /// size to show a terminal in, as those of a view that was laid out with
+    /// no height: the view keeps the columns and rows it has, with what is
+    /// on them, and the delegate is told nothing.
+    ///
+    /// - Returns: `true` if the columns or the rows changed.
+    @discardableResult
+    public func fitGridToBounds() -> Bool {
+        guard didFinishSetup, uiShutdownState == .active else { return false }
+
+        // A terminal has no fewer columns and rows than these, so it would
+        // take the smallest grid for such bounds, and what a program drew on
+        // the alternate screen would be cut down to it.
+        let cols = Int(getEffectiveWidth(size: bounds.size) / cellDimension.width)
+        let rows = Int(bounds.height / cellDimension.height)
+        guard cols >= terminal.MINIMUM_COLS, rows >= terminal.MINIMUM_ROWS else { return false }
+
+        guard processSizeChange(newSize: bounds.size) else { return false }
+
+        updateCursorPosition()
+        setNeedsDisplay(bounds)
+        invalidateTerminalContents()
+        return true
+    }
+
 #if canImport(MetalKit)
     /// Draws the resized layer surface inside the layout's Core Animation
     /// transaction.
