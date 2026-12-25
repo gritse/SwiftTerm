@@ -342,6 +342,11 @@ final class FrameDriver {
     private var cvDisplayLink: CVDisplayLink?
     private var cvCallbackContext: Unmanaged<FrameDriverSignal>?
     private var screenObserver: NSObjectProtocol?
+#else
+    /// Where the app's notifications are observed, and how its state is asked.
+    /// Both are nil in a driver that does not follow the app.
+    private var applicationCenter: NotificationCenter?
+    private var applicationIsInBackground: (() -> Bool)?
 #endif
 
     init(signal: FrameDriverSignal = FrameDriverSignal()) {
@@ -349,15 +354,31 @@ final class FrameDriver {
         displayLinkTarget.driver = self
 #if !os(macOS)
         displayLinkBackend = MobileFrameDisplayLinkBackend(target: displayLinkTarget)
-        installVisibilityObservers()
-        // The background notification may have fired before this view
-        // existed; a view created in the background starts hidden.
-        lastReportedVisibility = UIApplication.shared.applicationState != .background
-        effectivelyVisible = lastReportedVisibility
-        visibilitySuspended = !lastReportedVisibility
+        followApplication(center: .default) {
+            UIApplication.shared.applicationState == .background
+        }
 #endif
         configureSignal(signal)
     }
+
+#if !os(macOS)
+    /// A driver that follows the app as a view's driver does, on a manual
+    /// tick source. A test cannot put its host in the background, so it hands
+    /// in the app's state, and a notification center of its own: one posted
+    /// to the default center reaches every driver in the process.
+    init(tickSource: ManualTickSource,
+         applicationCenter: NotificationCenter,
+         applicationIsInBackground: @escaping () -> Bool) {
+        let signal = FrameDriverSignal()
+        self.signal = signal
+        manualTickSource = tickSource
+        displayLinkTarget.driver = self
+        tickSource.attach(to: self)
+        followApplication(center: applicationCenter,
+                          isInBackground: applicationIsInBackground)
+        configureSignal(signal)
+    }
+#endif
 
     init(tickSource: ManualTickSource) {
         let signal = FrameDriverSignal()
@@ -479,8 +500,19 @@ final class FrameDriver {
 #endif
 
 #if !os(macOS)
-    private func installVisibilityObservers() {
-        let center = NotificationCenter.default
+    private func followApplication(center: NotificationCenter,
+                                   isInBackground: @escaping () -> Bool) {
+        applicationCenter = center
+        applicationIsInBackground = isInBackground
+        installVisibilityObservers(in: center)
+        // The background notification may have fired before this view
+        // existed; a view created in the background starts hidden.
+        lastReportedVisibility = !isInBackground()
+        effectivelyVisible = lastReportedVisibility
+        visibilitySuspended = !lastReportedVisibility
+    }
+
+    private func installVisibilityObservers(in center: NotificationCenter) {
         visibilityObservers.append(center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil,
@@ -490,23 +522,52 @@ final class FrameDriver {
                 self?.setVisibilityOnMain(visible: false)
             }
         })
-        visibilityObservers.append(center.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.setVisibilityOnMain(visible: true)
-            }
-        })
+        // A driver made in the background starts hidden, and the notification
+        // that the app enters the foreground may be over by then: a host that
+        // makes its view while handling that very notification is not among
+        // its observers yet. The app's state is still the background there.
+        // That the app became active comes after it, and is never posted in
+        // the background, so it shows such a driver too.
+        let shown: [Notification.Name] = [
+            UIApplication.willEnterForegroundNotification,
+            UIApplication.didBecomeActiveNotification,
+        ]
+        for name in shown {
+            visibilityObservers.append(center.addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.setVisibilityOnMain(visible: true)
+                }
+            })
+        }
     }
 
     private func removeWindowObservers() {
-        let center = NotificationCenter.default
+        guard let center = applicationCenter else { return }
         for observer in visibilityObservers {
             center.removeObserver(observer)
         }
         visibilityObservers.removeAll()
+    }
+
+    /// Takes the app as shown when the driver holds it hidden and the app is
+    /// not in the background any more.
+    ///
+    /// The driver hears of the foreground from notifications alone, and can
+    /// miss one (see `installVisibilityObservers(in:)`). The app's state is
+    /// asked for that one direction only: the background is always heard of,
+    /// as the driver observes it for as long as it lives, and while the
+    /// notification that the app enters the foreground is posted the state
+    /// still says background, which must not hide a driver again that was
+    /// just shown.
+    private func showIfApplicationLeftBackground() {
+        guard !lastReportedVisibility,
+              let applicationIsInBackground,
+              !applicationIsInBackground() else { return }
+        lastReportedVisibility = true
     }
 #endif
 
@@ -520,6 +581,11 @@ final class FrameDriver {
     /// attachment is a reversible visibility input, not a shutdown event.
     func setWindowAttachedOnMain(_ attached: Bool) {
         windowAttached = attached
+#if !os(macOS)
+        if attached {
+            showIfApplicationLeftBackground()
+        }
+#endif
         applyVisibilityPolicyOnMain()
     }
 
