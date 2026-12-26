@@ -5093,6 +5093,14 @@ open class Terminal {
                 buffer.linesTop = 0
                 buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
                 buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
+                // The lines above the screen are gone and the screen stands at
+                // another row: a view that takes its scroll geometry from
+                // `lines.count` and `yDisp` when the terminal scrolls has to
+                // hear of it, as nothing else says so. A program that erases
+                // the scrollback, as `clear` does, scrolls no line with it, so
+                // such a view kept the size and the offset of the lines that
+                // were just dropped and showed an empty screen.
+                recordScrollNotification ()
             }
             break;
         default:

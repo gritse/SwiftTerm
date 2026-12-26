@@ -49,6 +49,48 @@ import Testing
         #expect(delegate.scrolledPositions.last == terminal.buffer.yDisp)
     }
 
+    /// Erasing the scrollback (ED 3) scrolls no line, and still moves the screen
+    /// to another row of a shorter buffer: it is reported as a scroll, in a feed
+    /// of its own as when `clear` answers a moment after its Return was echoed.
+    @Test func erasingTheScrollbackIsReportedAsAScroll() {
+        let delegate = Delegate()
+        let terminal = ViewTerminal(
+            delegate: delegate,
+            options: TerminalOptions(cols: 20, rows: 3, scrollback: 20),
+            synchronizedOutputWatchdogHandler: { _, _ in }
+        ) { terminal in
+            delegate.scrolledPositions.append(terminal.buffer.yDisp)
+        }
+
+        terminal.feed(text: "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n")
+        #expect(terminal.buffer.lines.count > terminal.rows)
+        #expect(terminal.buffer.yDisp > 0)
+
+        delegate.scrolledPositions = []
+        terminal.feed(text: "\u{1b}[3J\u{1b}[H\u{1b}[2J$ ")
+
+        #expect(terminal.buffer.lines.count == terminal.rows)
+        #expect(terminal.buffer.yDisp == 0)
+        #expect(delegate.scrolledPositions == [0])
+    }
+
+    /// With no scrollback to erase nothing moved, and nothing is reported.
+    @Test func erasingAnEmptyScrollbackIsNoScroll() {
+        let delegate = Delegate()
+        let terminal = ViewTerminal(
+            delegate: delegate,
+            options: TerminalOptions(cols: 20, rows: 3, scrollback: 20),
+            synchronizedOutputWatchdogHandler: { _, _ in }
+        ) { terminal in
+            delegate.scrolledPositions.append(terminal.buffer.yDisp)
+        }
+
+        terminal.feed(text: "one\r\ntwo")
+        terminal.feed(text: "\u{1b}[3J\u{1b}[H\u{1b}[2J$ ")
+
+        #expect(delegate.scrolledPositions.isEmpty)
+    }
+
     @Test func directScrollProducesImmediateNotification() {
         let delegate = Delegate()
         let terminal = ViewTerminal(
