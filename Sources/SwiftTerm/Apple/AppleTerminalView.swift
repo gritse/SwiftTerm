@@ -4557,6 +4557,9 @@ extension TerminalView {
             updateScroller()
             terminalDelegate?.scrolled(source: self, position: effects.scrollPosition)
         }
+#if os(iOS) || os(visionOS)
+        followCursorWithComposedText()
+#endif
         updateDebugDisplay()
     }
 

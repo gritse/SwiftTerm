@@ -497,7 +497,120 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 
     // This tracks the marked text, part of the UITextInput protocol, which is used to flag temporary data entry, that might
     // be removed afterwards by the input system (input methods will insert approximiations, mark and change on demand)
-    var _markedTextRange: TextRange?
+    var _markedTextRange: TextRange? {
+        didSet {
+            updateComposedTextOverlay()
+        }
+    }
+
+    /// Shows the text the input system composes, while it does. The program
+    /// has none of it yet, so no cell of the terminal has it either: it is a
+    /// label over the cells, which goes when the composition ends.
+    var composedTextLabel: UILabel?
+
+    /// Shows what is being composed at the cursor, underlined, in the terminal's
+    /// font and colors, or takes it off the screen when nothing is composed.
+    ///
+    /// The marked range is set after the text it marks, and cleared when the
+    /// composition ends by a commit, a cancel or a reset of the input buffer, so
+    /// that is where this is called from, and nowhere else.
+    func updateComposedTextOverlay() {
+        guard let range = _markedTextRange, !range.isEmpty else {
+            removeComposedTextOverlay()
+            return
+        }
+        let composed = String(textInputStorage[range.fullRange(in: textInputStorage)])
+        guard !composed.isEmpty, cellDimension.height > 0, let origin = composedTextOrigin() else {
+            removeComposedTextOverlay()
+            return
+        }
+
+        let label: UILabel
+        if let existing = composedTextLabel {
+            label = existing
+        } else {
+            label = UILabel()
+            label.isUserInteractionEnabled = false
+            label.isAccessibilityElement = false
+            label.lineBreakMode = .byClipping
+            label.numberOfLines = 1
+            composedTextLabel = label
+        }
+        styleComposedText(label, showing: composed)
+        placeComposedText(label, at: origin)
+        if label.superview !== self {
+            addSubview(label)
+        }
+    }
+
+    /// Keeps what is composed at the cursor and in the view's font and colors:
+    /// a program that prints meanwhile moves the cursor, and the rows with it,
+    /// and the text would stay on a row of its output; and a host that gives
+    /// the view another font or other colors in the middle of a word, as when
+    /// the system's appearance changes, would leave it in the old ones. Called
+    /// with each frame; nothing to do while nothing is composed.
+    func followCursorWithComposedText() {
+        guard let label = composedTextLabel else {
+            return
+        }
+        if let shown = label.attributedText, shown.length > 0 {
+            let font = shown.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+            let color = shown.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor
+            if font != fontSet.normal || color != nativeForegroundColor
+                || label.backgroundColor != nativeBackgroundColor {
+                styleComposedText(label, showing: shown.string)
+            }
+        }
+        if let origin = composedTextOrigin() {
+            placeComposedText(label, at: origin)
+        }
+    }
+
+    private func styleComposedText(_ label: UILabel, showing composed: String) {
+        label.backgroundColor = nativeBackgroundColor
+        label.attributedText = NSAttributedString(
+            string: composed,
+            attributes: [
+                .font: fontSet.normal,
+                .foregroundColor: nativeForegroundColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+            ])
+    }
+
+    /// A word that does not fit between the cursor and the right edge is moved
+    /// left until it ends at the edge, to where a cell begins, so that no letter
+    /// beside it is cut in half; one wider than the view is cut at the edge.
+    /// Nothing wraps, as the label is one row of the grid.
+    private func placeComposedText(_ label: UILabel, at origin: CGPoint) {
+        let natural = label.sizeThatFits(
+            CGSize(width: CGFloat.greatestFiniteMagnitude, height: cellDimension.height))
+        var width = min(natural.width.rounded(.up), bounds.width)
+        var x = max(bounds.minX, min(origin.x, bounds.maxX - width))
+        if x < origin.x, cellDimension.width > 0 {
+            let cells = ((x - bounds.minX + 0.01) / cellDimension.width).rounded(.down)
+            x = bounds.minX + cells * cellDimension.width
+            width = bounds.maxX - x
+        }
+        let frame = CGRect(x: x, y: origin.y, width: width, height: cellDimension.height)
+        if label.frame != frame {
+            label.frame = frame
+        }
+    }
+
+    private func removeComposedTextOverlay() {
+        composedTextLabel?.removeFromSuperview()
+        composedTextLabel = nil
+    }
+
+    /// Where the cursor's cell begins, in the view's content.
+    private func composedTextOrigin() -> CGPoint? {
+        guard terminal != nil else { return nil }
+#if canImport(MetalKit)
+        return liveCaretRect()?.origin
+#else
+        return caretView?.frame.origin
+#endif
+    }
 
     // The input delegate is part of UITextInput, and we notify it of changes.
     public weak var inputDelegate: UITextInputDelegate?
