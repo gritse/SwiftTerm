@@ -3348,10 +3348,17 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 
         if text == "\n" {
             resetInputBuffer()
-            if flags.contains(.reportAllKeys) {
-                var modifiers: KittyKeyboardModifiers = []
-                if controlActive { modifiers.insert(.ctrl) }
-                if metaActive { modifiers.insert(.alt) }
+            var modifiers: KittyKeyboardModifiers = []
+            if controlActive { modifiers.insert(.ctrl) }
+            if metaActive { modifiers.insert(.alt) }
+            // A hardware keyboard's Return reaches the view as text, without
+            // what was held with it: the press that brought it knows. With a
+            // modifier it is a key the protocol encodes whichever flags the
+            // program set, as `press(.enter, modifiers:)` sends it, so that
+            // Shift-Return is another key than Return to a program that asked.
+            let held = modifiersOfTheHardwareReturn()
+            modifiers.formUnion(held)
+            if flags.contains(.reportAllKeys) || !held.isEmpty {
                 let sent = sendKittyEvent(KittyKeyEvent(key: .functional(.enter),
                                                         modifiers: modifiers,
                                                         eventType: .press,
@@ -3817,6 +3824,7 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
 #endif
             stopAllKeyRepeats()
             reportedKittyPresses.removeAll()
+            hardwareReturn = nil
             
             terminalAccessory?.cancelTimer()
         }
@@ -3860,6 +3868,61 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
     }
 
     private var pendingKittyKeyEvent: PendingKittyKeyEvent?
+
+    /// The Return key of a hardware keyboard while it is down, and for a moment
+    /// after: what was held with it when it was pressed, whether its line feed
+    /// came, and when it was let go.
+    private struct HardwareReturn {
+        let modifiers: KittyKeyboardModifiers
+        var wasTyped = false
+        var letGoAt: TimeInterval?
+    }
+
+    private var hardwareReturn: HardwareReturn?
+
+    /// How long after the Return key was let go a line feed is still its own:
+    /// UIKit inserts the text of a press a moment after it says the press, which
+    /// for a quick tap can be after the key is up again. Later than this, a line
+    /// feed is somebody else's, as the software keyboard's.
+    var hardwareReturnGrace: TimeInterval = 0.5
+
+    /// What was held with the hardware keyboard's Return that brings this line
+    /// feed, or nothing where no such press did.
+    ///
+    /// While the key is down every line feed is its own, the first and those
+    /// UIKit repeats for a key that is held, which come without another press:
+    /// they keep what was held when it went down, so that a Shift-Return held
+    /// too long is not a new line and then a line that is sent, also where
+    /// Shift was let go first. Once the key is up, only a line feed that had not
+    /// come yet is still its own, and only for `hardwareReturnGrace`.
+    private func modifiersOfTheHardwareReturn() -> KittyKeyboardModifiers {
+        guard var press = hardwareReturn else {
+            return []
+        }
+        guard let letGoAt = press.letGoAt else {
+            press.wasTyped = true
+            hardwareReturn = press
+            return press.modifiers
+        }
+        hardwareReturn = nil
+        guard ProcessInfo.processInfo.systemUptime - letGoAt <= hardwareReturnGrace else {
+            return []
+        }
+        return press.modifiers
+    }
+
+    /// The Return key is up: nothing of its press stays, unless its line feed
+    /// has not come yet.
+    private func hardwareReturnWasLetGo() {
+        guard let press = hardwareReturn else {
+            return
+        }
+        if press.wasTyped {
+            hardwareReturn = nil
+        } else if press.letGoAt == nil {
+            hardwareReturn?.letGoAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
     
     /// It looks like sending carriage return works on Unix and Windows remote hosts, so add that, but keeping a public
     /// property in case someone needs the return key to send different sequences.
@@ -3881,6 +3944,12 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
                     shiftActive = true
                     invalidatePointerForHiddenOverrideIfNeeded()
                 }
+            }
+            // Another key that is no modifier ends the Return key's repeats, as
+            // only the last key repeats, also if no word of its release comes.
+            if hardwareReturn != nil, key.keyCode != .keyboardReturnOrEnter,
+               !(kittyFunctionalKey(for: key.keyCode).map(isKittyModifierKey) ?? false) {
+                hardwareReturnWasLetGo()
             }
         }
 
@@ -4029,6 +4098,12 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
                     }
                 }
                 pendingKittyKeyEvent = PendingKittyKeyEvent(key: key, eventType: .press)
+                if key.keyCode == .keyboardReturnOrEnter {
+                    // The locks are no modifiers of this key.
+                    hardwareReturn = HardwareReturn(
+                        modifiers: kittyModifiers(from: key, includeOption: optionAsMetaKey)
+                            .subtracting([.capsLock, .numLock]))
+                }
                 continue
             }
                 
@@ -4207,6 +4282,8 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
                 activeCommandKeys.remove(key.keyCode)
             case .keyboardLeftShift, .keyboardRightShift:
                 activeShiftKeys.remove(key.keyCode)
+            case .keyboardReturnOrEnter:
+                hardwareReturnWasLetGo()
             default:
                 break
             }
@@ -4269,6 +4346,9 @@ open class TerminalView: UIScrollView, UITextInputTraits, UIKeyInput, UIScrollVi
             }
             if key.keyCode == .keyboardLeftShift || key.keyCode == .keyboardRightShift {
                 activeShiftKeys.remove(key.keyCode)
+            }
+            if key.keyCode == .keyboardReturnOrEnter {
+                hardwareReturnWasLetGo()
             }
         }
         commandActive = !activeCommandKeys.isEmpty
