@@ -5083,7 +5083,7 @@ open class Terminal {
             updateRange (0)
         case 2:
             eraseEntireDisplay ()
-            clearAllKittyImages()
+            eraseKittyImagesOnScreen()
         case 3:
             // Clear scrollback (everything not in viewport)
             let scrollBackSize = buffer.lines.count - rows
@@ -5102,6 +5102,7 @@ open class Terminal {
                 // were just dropped and showed an empty screen.
                 recordScrollNotification ()
             }
+            eraseKittyImagesInScrollback(count: max (scrollBackSize, 0))
             break;
         default:
             break

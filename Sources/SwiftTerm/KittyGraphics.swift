@@ -2134,14 +2134,14 @@ extension Terminal {
     }
 
     /// Translate absolute row anchors when the bounded scrollback buffer
-    /// recycles its oldest row.
-    func trimKittyPlacementRows() {
+    /// recycles its oldest row, or when ED 3 erases all rows above the screen.
+    func trimKittyPlacementRows(count: Int = 1) {
         var removals = Set<KittyPlacementKey>()
         var moved = false
         for (key, original) in kittyGraphicsStore.placementsByKey {
             guard !original.isVirtual, original.parentImageId == nil else { continue }
             var record = original
-            record.row -= 1
+            record.row -= count
             if record.row + max(1, record.rows) <= 0 {
                 removals.insert(key)
             } else {
@@ -2296,15 +2296,37 @@ extension Terminal {
     /// placements, and the other screen stay.
     func clearKittyImagesOnScreen() {
         let screenTop = buffer.yBase
-        let screenBottom = buffer.yBase + rows - 1
         // Only the rows decide: after DECCOLM, a placement can start past the right edge.
+        // One can also start below the screen, as a resize that leaves fewer rows moves the
+        // lines and not the placements. It would show again among later lines.
         // Relative placements go with their parents (removeOrphanedKittyPlacements).
         _ = removePlacementRecords { record in
             guard !record.isVirtual, record.parentImageId == nil else { return false }
             let bottom = record.row + max(1, record.rows) - 1
-            return record.row <= screenBottom && bottom >= screenTop
+            return bottom >= screenTop
         }
         _ = removeOrphanedKittyPlacements()
+        cleanupUnusedKittyImages()
+    }
+
+    /// ED 2: what `clearKittyImagesOnScreen` removes, and a transmission whose last chunk
+    /// has not arrived.
+    ///
+    /// Virtual placements stay, with their images, as the program that erases the screen
+    /// writes their placeholder cells again and does not send the images again: Claude Code
+    /// does so after a resize, and sends only those that get another size.
+    func eraseKittyImagesOnScreen() {
+        kittyGraphicsState.pending = nil
+        clearKittyImagesOnScreen()
+    }
+
+    /// ED 3: removes the placements in the rows that were above the screen, `count` of them,
+    /// and moves the others with the screen. Then it drops each image that has no placement,
+    /// also when there were no such rows, as Kitty and Ghostty do.
+    func eraseKittyImagesInScrollback(count: Int) {
+        if count > 0 && hasKittyPlacements {
+            trimKittyPlacementRows(count: count)
+        }
         cleanupUnusedKittyImages()
     }
 
