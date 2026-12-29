@@ -2334,7 +2334,7 @@ extension TerminalView {
         crossThreadState.withLock { $0.cachedCellPixelSize }
     }
 
-    private func currentCellPixelSize() -> (width: Int, height: Int) {
+    func currentCellPixelSize() -> (width: Int, height: Int) {
         let scale = backingScaleFactor()
         return (
             cellPixelDimension(cellDimension.width, scale: scale),

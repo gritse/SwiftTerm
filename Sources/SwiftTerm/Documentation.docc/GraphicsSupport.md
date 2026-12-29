@@ -100,6 +100,12 @@ default limit is 10 MB per screen. With the default
 ``KittyGraphicsConfiguration/LocalMediaPolicy``, the terminal accepts direct
 payloads only. A zero limit disables the protocol and all Kitty responses.
 
+## Get the Kitty image at a point
+
+``TerminalView/kittyImage(at:)`` returns the Kitty image that the view shows at
+a point, in the size that the application sent. Use it, for example, for a
+"Copy Image" item in a context menu.
+
 ## Implementing Graphics in a Custom Front-End
 
 If you are building a custom front-end (not using the bundled AppKit/UIKit views),
