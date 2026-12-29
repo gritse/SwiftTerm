@@ -69,5 +69,22 @@ struct IOSMetalImageOrientationTests {
         let blue = try #require(meanRow(frame) { r, g, b in b > 200 && r < 60 && g < 60 })
         #expect(red < blue, "red band drawn at row \(red), blue band at row \(blue)")
     }
+
+    /// Kitty pictures, at the cursor and in placeholder cells, which this renderer turns in its own way.
+    @Test(arguments: ["a=T", "a=T,U=1"])
+    func kittyImageDrawsTopRowsAtTheTop(action: String) throws {
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: Self.width, height: Self.height))
+        let pixels: [UInt8] = [255, 0, 0, 255, 0, 0, 255, 255]
+        view.feed(text: "\u{1b}_G\(action),q=2,f=32,s=1,v=2,i=5,c=2,r=2,C=1;\(Data(pixels).base64EncodedString())\u{1b}\\")
+        if action.hasSuffix("U=1") {
+            view.feed(text: "\u{1b}[38;2;0;0;5m\u{10EEEE}\u{0305}\u{0305}\u{10EEEE}\u{0305}\u{030D}\r\n")
+            view.feed(text: "\u{10EEEE}\u{030D}\u{0305}\u{10EEEE}\u{030D}\u{030D}")
+        }
+
+        let frame = try renderPixels(view)
+        let red = try #require(meanRow(frame) { r, g, b in r > 200 && g < 60 && b < 60 })
+        let blue = try #require(meanRow(frame) { r, g, b in b > 200 && r < 60 && g < 60 })
+        #expect(red < blue, "red half drawn at row \(red), blue half at row \(blue)")
+    }
 }
 #endif

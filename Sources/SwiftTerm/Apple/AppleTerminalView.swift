@@ -3462,6 +3462,23 @@ extension CoreGraphicsPaintHost {
                       height: height)
     }
     
+    /// Draws an image the right way up in the coordinates of `drawTerminalContents`, whose y axis points up.
+    ///
+    /// UIKit draws a `UIImage` for a y axis that points down, so it would come out upside down here. The stripes of a
+    /// sixel or inline image do not go this way: on iOS `drawImageInStripe` stores them upside down for that reason.
+    /// visionOS is left as it was.
+    nonisolated private func drawKittyImage(_ image: TTImage, in rect: CGRect, context: CGContext) {
+        #if os(iOS)
+        context.saveGState()
+        context.translateBy(x: 0, y: rect.minY + rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        image.draw(in: rect)
+        context.restoreGState()
+        #else
+        image.draw(in: rect)
+        #endif
+    }
+
     /// Draws underline and strikethrough: one `cellWidth` stroke per position.
     func drawRunAttributes(_ attributes: [NSAttributedString.Key : Any], glyphPositions positions: [CGPoint], cellWidth: CGFloat, in currentContext: CGContext) {
         currentContext.saveGState()
@@ -3863,7 +3880,7 @@ extension CoreGraphicsPaintHost {
                       rect.width > 0, rect.height > 0 else { continue }
                 context.saveGState()
                 context.clip(to: lineRect)
-                image.draw(in: rect)
+                drawKittyImage(image, in: rect, context: context)
                 context.restoreGState()
             }
         }
@@ -4283,7 +4300,7 @@ extension CoreGraphicsPaintHost {
                                           height: cellDimension.height)
                     context.saveGState()
                     context.clip(to: cellRect)
-                    image.draw(in: imageRect)
+                    drawKittyImage(image, in: imageRect, context: context)
                     context.restoreGState()
                 }
             }
